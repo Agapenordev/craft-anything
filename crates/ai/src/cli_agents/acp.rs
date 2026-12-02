@@ -1403,32 +1403,34 @@ done
         let printed = super::super::STDERR_LINES_SHOWN * 3;
         let mcp = McpCommand { command: "craft-anything-cli".into(), args: vec!["mcp".into()], notes: None };
         let mut c = AcpConversation::new("Scripted ACP", "gemini-cli", program.display().to_string(), vec![printed.to_string()], dir.path().into(), mcp, None);
-        let finish = |c: &mut AcpConversation| {
-            let deadline = std::time::Instant::now() + Duration::from_secs(10);
-            let mut all = Vec::new();
-            while !all.iter().any(|e| matches!(e, AgentEvent::TurnDone { .. })) {
-                assert!(std::time::Instant::now() < deadline, "no TurnDone");
-                all.extend(c.poll());
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            all
-        };
-        let mut shown = Vec::new();
-        for message in ["first", "second"] {
-            c.send(message);
-            shown.extend(finish(&mut c).into_iter().filter_map(|e| match e {
+        let outputs = |events: Vec<AgentEvent>| {
+            events.into_iter().filter_map(|e| match e {
                 AgentEvent::Output { text } => Some(text),
                 _ => None,
-            }));
+            })
+        };
+        let shown_lines = super::super::STDERR_LINES_SHOWN;
+        for turn in ["turn1", "turn2"] {
+            c.send(turn);
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            let (mut shown, mut done, mut quiet_since) = (Vec::new(), false, std::time::Instant::now());
+            // stderr has its own reader: wait past TurnDone until it goes quiet, so this turn's
+            // lines are all counted before the next prompt starts the count again.
+            while !done || quiet_since.elapsed() < Duration::from_millis(300) {
+                assert!(std::time::Instant::now() < deadline, "{turn} didn't finish");
+                let events = c.poll();
+                if !events.is_empty() {
+                    quiet_since = std::time::Instant::now();
+                }
+                done |= events.iter().any(|e| matches!(e, AgentEvent::TurnDone { .. }));
+                shown.extend(outputs(events));
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let start: Vec<String> = (0..shown_lines).map(|i| format!("{turn} line {i}")).collect();
+            assert_eq!(shown[..shown_lines.min(shown.len())], start[..], "{turn} keeps the first lines, in order");
+            assert_eq!(shown.len(), shown_lines + 1, "{turn} adds exactly one note");
+            assert!(!shown[shown_lines].starts_with(turn), "{turn}'s last entry is the note");
         }
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while !shown.iter().any(|t| t.starts_with("turn2")) && std::time::Instant::now() < deadline {
-            shown.extend(c.poll().into_iter().filter_map(|e| if let AgentEvent::Output { text } = e { Some(text) } else { None }));
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        assert!(shown.len() < 2 * printed, "the feed keeps fewer lines than were printed");
-        assert!(shown.iter().any(|t| t.starts_with("turn1")), "the first turn's start is shown");
-        assert!(shown.iter().any(|t| t.starts_with("turn2")), "the second turn's stderr is shown again, not counted with the first");
     }
 
     #[cfg(unix)]
