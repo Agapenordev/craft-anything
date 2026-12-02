@@ -253,9 +253,13 @@ fn model_url(v: &Value) -> Option<String> {
     glb.or_else(|| mesh.and_then(|m| m.get("url")?.as_str())).filter(|u| !u.is_empty()).map(str::to_string)
 }
 
+/// Only called on a 2xx answer, so fal has already made, and charged for, the generation.
 fn unexpected(what: &str, v: &Value) -> ToolError {
-    ToolError::new(ErrorCode::GarbledOutput, format!("fal.ai didn't return a {what}."))
-        .with_details(json!({"answer": v.to_string().chars().take(500).collect::<String>()}))
+    let mut err = ToolError::new(ErrorCode::GarbledOutput, format!("fal.ai didn't return a {what}. The generation was made and paid for."))
+        .with_remediation("Check the generation in the fal.ai dashboard before making it again: sending it again may charge you twice.")
+        .with_details(json!({"answer": v.to_string().chars().take(500).collect::<String>(), super::BILLED: "yes"}));
+    err.retryable = false;
+    err
 }
 
 /// A `data:` URI for a local picture (fal accepts these for some models; links always work).
@@ -352,6 +356,17 @@ mod tests {
             seen[1]
         );
         assert!(seen[1].contains("\"image_url\":\"https://v3.fal.media/files/crate.png\""));
+    }
+
+    /// A 2xx answer with no file in it was still a generation fal made and charged for.
+    #[test]
+    fn an_answer_without_a_file_is_reported_as_billed() {
+        let (base, _) = serve(vec![(200, "{}".into()), (200, "{}".into())]);
+        let fal = Fal { base };
+        for err in [image(&fal, "k", "a crate", Shape::Square).err().unwrap(), model_3d(&fal, "k", "https://x/c.png", true, 2000).err().unwrap()] {
+            assert_eq!(err.details.as_ref().and_then(|d| d[super::super::BILLED].as_str()), Some("yes"), "{err:?}");
+            assert!(!err.retryable, "{err:?}");
+        }
     }
 
     #[test]

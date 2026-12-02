@@ -263,18 +263,25 @@ fn keep(ws: &Workspace, path: &Path, rel: &str, kind: &str, made_from: &str, g: 
 }
 
 /// A generation that failed after the service made it or may have (`details.billed`): its estimate
-/// is listed with no file, so the budget counts what may have been charged. The error is returned
-/// as it came, whether or not the listing could be written.
-fn charge_if_billed(ws: &Workspace, kind: &str, made_from: &str, estimate: f64, e: ToolError) -> ToolError {
+/// is listed with no file, so the budget counts what may have been charged. The generation's error
+/// stays the error; if the listing can't be written, it says the budget doesn't count the charge.
+fn charge_if_billed(ws: &Workspace, kind: &str, made_from: &str, estimate: f64, mut e: ToolError) -> ToolError {
     let billed = e.details.as_ref().and_then(|d| d.get(BILLED)).and_then(Value::as_str);
-    if matches!(billed, Some("yes" | "maybe")) {
-        let _ = ws.record_asset(AssetRecord {
+    if matches!(billed, Some("yes" | "maybe"))
+        && let Err(not_listed) = ws.record_asset(AssetRecord {
             file: String::new(),
             kind: kind.into(),
             prompt: made_from.chars().take(1000).collect(),
             cost_usd: estimate,
             at_ms: crate::inbox::now_ms(),
-        });
+        })
+    {
+        e.message = format!(
+            "{} Its estimated cost ({}) couldn't be counted against the project's asset budget: {}",
+            e.message.trim_end(),
+            usd(estimate),
+            not_listed.message
+        );
     }
     e
 }
@@ -599,6 +606,29 @@ mod tests {
             assert!(w.assets().iter().all(|a| a.file.is_empty()), "nothing was saved, so no file is named");
             assert!(!w.app_dir().join("Assets").exists() || std::fs::read_dir(w.app_dir().join("Assets")).unwrap().next().is_none());
         }
+    }
+
+    /// A charge that can't be written to the asset list is still reported, with the provider's error
+    /// kept as the error, so nobody is told the budget covers it.
+    #[test]
+    fn a_charge_that_cannot_be_listed_says_so() {
+        let (_d, w) = ws();
+        // A folder where the list goes makes every write fail.
+        std::fs::create_dir_all(w.root.join("assets.json")).unwrap();
+        let mut providers = AssetProviders::built_in();
+        providers.register(std::sync::Arc::new(Billed("yes")));
+        let mut session = crate::testing::session();
+        session.settings.assets.image_model = Some("flux-schnell".into());
+        let e = crate::Engine::new(session);
+        e.session().ext.insert(std::sync::Arc::new(InboxDir(w.inbox_dir())));
+        e.session().ext.insert(std::sync::Arc::new(AssetKeys([("fal".to_string(), "k-1".to_string())].into())));
+        e.session().ext.insert(std::sync::Arc::new(providers));
+        let err = e
+            .call("assets_image_generate", json!({"prompt": "a sky", "save_as": "Assets/sky.png"}), crate::CallOptions::new(crate::Caller::Mcp))
+            .err()
+            .unwrap();
+        assert_eq!(err.code, ErrorCode::TimedOut, "the provider's error is kept: {err:?}");
+        assert!(err.message.contains("couldn't be counted against the project's asset budget"), "{err:?}");
     }
 
     /// A rate limit before any picture is saved keeps the normal retry guidance.
