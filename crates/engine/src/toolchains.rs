@@ -279,7 +279,7 @@ mod tests {
     /// Shared launch detection preserves argument boundaries and refuses ambiguous projects.
     #[test]
     fn project_launches_come_from_entrypoints() {
-        let launch = crate::outputs::launch;
+        let launch = |app: &Path, godot: Option<&Path>| crate::outputs::launch_in(app, godot, &crate::outputs::CargoEnv::default());
         for (marker, file, program, args) in [
             ("requirements.txt", "main.py", if cfg!(windows) { "python" } else { "python3" }, vec!["main.py"]),
             ("pyproject.toml", "app.py", if cfg!(windows) { "python" } else { "python3" }, vec!["app.py"]),
