@@ -642,7 +642,9 @@ struct Shared {
     stdin: Option<ChildStdin>,
     stderr: VecDeque<String>,
     /// Non-empty stderr lines this turn has shown in the feed; one process serves the whole chat,
-    /// so each prompt starts the count again.
+    /// so each prompt starts the count again. Best effort: stderr has its own reader and its lines
+    /// carry no turn, so lines the last turn printed that are read after the next prompt is sent
+    /// count against the new turn, which can then show fewer of its own before the note.
     stderr_shown: usize,
     approver: Option<Approver>,
 }
@@ -1380,6 +1382,8 @@ printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$prompt
 
     /// One ACP process serves the whole chat: each turn's long stderr shows its start and a note,
     /// not every line, and the next turn's stderr is shown again rather than counted with the last.
+    /// The test lets each turn's stderr drain before the next prompt; without that, the split
+    /// between turns is best effort (see `Shared::stderr_shown`).
     #[cfg(unix)]
     #[test]
     fn each_acp_turn_shows_the_start_of_its_stderr() {
