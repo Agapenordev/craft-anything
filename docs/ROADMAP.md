@@ -1768,7 +1768,7 @@ Owner: open · Status: in progress
       - claimed: ilijachrchev, branch `feature/1781-zcode-agent`
 - [x] ZCode: every line of its stderr still reaches the feed as output, so a long stack fills it; cap
       what a turn shows there (for every agent, in `run_cli`), not only what the run keeps
-      — claimed: Agapenordev, branch bugfix/r2.2-cap-agent-stderr-feed
+      (on screen, in the activity box; the log keeps every line) — #2718
 - [ ] ZCode: support the macOS app bundle once its layout is seen on a real install (refused today)
 - [ ] ZCode: run the real app on Windows (detection, a chat, a build); read a sample of `--json`
       events and parse them; take the message on stdin or from a file if ZCode adds a way (a build's
